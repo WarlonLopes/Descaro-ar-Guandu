@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<!-- Playables SDK -->
+<script>// Playables SDK v1.0.0
+// Game lifecycle bridge: rAF-based game-ready detection + event communication
+(function() {
+  'use strict';
+
+  // Idempotency: skip if already initialized (e.g., server-side injection
+  // followed by client-side inject-javascript via the Bloks webview component).
+  if (window.playablesSDK) return;
+
+  var HANDLER_NAME = 'playablesGameEventHandler';
+  var ANDROID_BRIDGE_NAME = '_MetaPlayablesBridge';
+  var RAF_FRAME_THRESHOLD = 3;
+
+  var gameReadySent = false;
+  var firstInteractionSent = false;
+  var errorSent = false;
+  var frameCount = 0;
+  var originalRAF = window.requestAnimationFrame;
+
+  // --- Transport Layer ---
+
+  function hasIOSBridge() {
+    return !!(window.webkit &&
+              window.webkit.messageHandlers &&
+              window.webkit.messageHandlers[HANDLER_NAME]);
+  }
+
+  function hasAndroidBridge() {
+    return !!(window[ANDROID_BRIDGE_NAME] &&
+              typeof window[ANDROID_BRIDGE_NAME].postEvent === 'function');
+  }
+
+  function isInIframe() {
+    return !!(window.parent && window.parent !== window);
+  }
+
+  function sendEvent(eventName, payload) {
+    var message = {
+      type: eventName,
+      payload: payload || {},
+      timestamp: Date.now()
+    };
+
+    if (hasIOSBridge()) {
+      try {
+        window.webkit.messageHandlers[HANDLER_NAME].postMessage(message);
+      } catch (e) { /* ignore */ }
+      return;
+    }
+
+    if (hasAndroidBridge()) {
+    try {
+      var p = payload || {};
+      p.__secureToken = window.__fbAndroidBridgeAuthToken || '';
+      p.timestamp = message.timestamp;
+      window[ANDROID_BRIDGE_NAME].postEvent(
+        eventName,
+        JSON.stringify(p)
+      );
+    } catch (e) { /* ignore */ }
+    return;
+  }
+
+    if (isInIframe()) {
+      try {
+        window.parent.postMessage(message, '*');
+      } catch (e) { /* ignore */ }
+      return;
+    }
+  }
+
+  // --- rAF Game-Ready Detection ---
+
+  function onFrame() {
+    if (gameReadySent) return;
+
+    frameCount++;
+    if (frameCount >= RAF_FRAME_THRESHOLD) {
+      gameReadySent = true;
+      sendEvent('game_ready', {
+        frame_count: frameCount,
+        detected_at: Date.now()
+      });
+      return;
+    }
+
+    originalRAF.call(window, onFrame);
+  }
+
+  if (originalRAF) {
+    window.requestAnimationFrame = function(callback) {
+      if (!gameReadySent) {
+        return originalRAF.call(window, function(timestamp) {
+          frameCount++;
+          if (frameCount >= RAF_FRAME_THRESHOLD && !gameReadySent) {
+            gameReadySent = true;
+            sendEvent('game_ready', {
+              frame_count: frameCount,
+              detected_at: Date.now()
+            });
+          }
+          callback(timestamp);
+        });
+      }
+      return originalRAF.call(window, callback);
+    };
+  }
+
+  // --- First User Interaction Detection ---
+
+  function setupFirstInteractionDetection() {
+    var events = ['touchstart', 'mousedown', 'keydown'];
+
+    function onFirstInteraction() {
+      if (firstInteractionSent) return;
+      firstInteractionSent = true;
+      sendEvent('user_interaction_start', null);
+
+      for (var i = 0; i < events.length; i++) {
+        document.removeEventListener(events[i], onFirstInteraction, true);
+      }
+    }
+
+    for (var i = 0; i < events.length; i++) {
+      document.addEventListener(events[i], onFirstInteraction, true);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', setupFirstInteractionDetection);
+  } else {
+    setupFirstInteractionDetection();
+  }
+
+  // --- Auto Error Capture ---
+
+  window.addEventListener('error', function(event) {
+    if (errorSent) return;
+    errorSent = true;
+    sendEvent('error', {
+      message: event.message || 'Unknown error',
+      source: event.filename || '',
+      lineno: event.lineno || 0,
+      colno: event.colno || 0,
+      auto_captured: true
+    });
+  });
+
+  window.addEventListener('unhandledrejection', function(event) {
+    if (errorSent) return;
+    errorSent = true;
+    var reason = event.reason;
+    sendEvent('error', {
+      message: (reason instanceof Error) ? reason.message : String(reason),
+      type: 'unhandled_promise_rejection',
+      auto_captured: true
+    });
+  });
+
+  // --- Public API ---
+
+  window.playablesSDK = {
+    complete: function(score) {
+      sendEvent('game_ended', {
+        score: score,
+        completed: true
+      });
+    },
+
+    error: function(message) {
+      if (errorSent) return;
+      errorSent = true;
+      sendEvent('error', {
+        message: message || 'Unknown error',
+        auto_captured: false
+      });
+    },
+
+    sendEvent: function(eventName, payload) {
+      if (!eventName || typeof eventName !== 'string') return;
+      sendEvent(eventName, payload);
+    }
+  };
+
+  // Kick off rAF detection in case no game code calls rAF immediately
+  if (originalRAF) {
+    originalRAF.call(window, onFrame);
+  }
+})();</script>
+<!-- PLAYABLE_TOUCH_PATCH_V1 --><script>
+(function() {
+  if (window.__playableTouchPatchInstalled) return;
+  window.__playableTouchPatchInstalled = true;
+  var origAdd = EventTarget.prototype.addEventListener;
+  var blockedTypes = { touchstart: 1, touchmove: 1, wheel: 1 };
+  EventTarget.prototype.addEventListener = function(type, listener, options) {
+    if (blockedTypes[type]) {
+      if (options === undefined || options === null) {
+        options = { passive: true };
+      } else if (typeof options === 'boolean') {
+        options = { capture: options, passive: true };
+      } else {
+        options = Object.assign({}, options, { passive: true });
+      }
+    }
+    return origAdd.call(this, type, listener, options);
+  };
+})();
+</script><script>window.Intl=window.Intl||{};Intl.t=function(s){return(Intl._locale&&Intl._locale[s])||s;};</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Descaroçar Guandu</title>
+<meta name="theme-color" content="#87CEEB">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Ubuntu,sans-serif;background:#87CEEB;touch-action:manipulation;user-select:none;overscroll-behavior:none}
+#game{position:relative;width:100vw;height:100vh;overflow:hidden}
+.scene{position:absolute;inset:0;background:linear-gradient(to bottom,#87CEEB 0%,#b8e3f8 42%,#E0F6FF 72%)}
+.clouds{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.cloud{position:absolute;background:#fff;border-radius:50px;height:36px;box-shadow:0 4px 12px rgba(0,0,0,.06)}
+.cloud:before,.cloud:after{content:'';position:absolute;background:#fff;border-radius:50%}
+.cloud1{width:110px;top:7%;left:-30%;animation:drift 78s linear infinite}
+.cloud1:before{width:60px;height:60px;left:12px;top:-24px}
+.cloud1:after{width:80px;height:48px;right:10px;top:-18px}
+.cloud2{width:150px;top:16%;left:-40%;animation:drift 105s linear infinite;opacity:.92}
+.cloud2:before{width:70px;height:70px;left:18px;top:-28px}
+.cloud2:after{width:90px;height:54px;right:14px;top:-20px}
+.cloud3{width:90px;top:4%;left:-25%;animation:drift 65s linear infinite;opacity:.88}
+.cloud3:before{width:50px;height:50px;left:10px;top:-20px}
+.cloud3:after{width:65px;height:42px;right:8px;top:-15px}
+@keyframes drift{to{transform:translateX(140vw)}}
+
+.grass{position:absolute;left:0;right:0;bottom:0;height:24vh;background:linear-gradient(#57b15e 0%,#3a8f41 60%,#2d7a34 100%)}
+.grass:after{content:'';position:absolute;top:-16px;left:0;right:0;height:32px;background:radial-gradient(16px 12px at 8px 16px,#5cbf64 50%,transparent 51%) 0 0/32px 32px repeat-x;opacity:.5}
+
+.table{position:absolute;left:50%;bottom:9vh;transform:translateX(-50%) perspective(900px) rotateX(32deg);width:min(92vw,540px);height:40vh;background:
+radial-gradient(ellipse at center,#a97c4e 0%,#8b5e34 70%),repeating-linear-gradient(90deg,rgba(0,0,0,.06) 0 2px,transparent 2px 36px);
+border-radius:28px;box-shadow:0 40px 50px rgba(0,0,0,.28),inset 0 3px 0 rgba(255,255,255,.22),inset 0 -4px 10px rgba(0,0,0,.28);border:2px solid #6f4a26}
+.table:before{content:'';position:absolute;inset:9px;border-radius:22px;background:linear-gradient(180deg,rgba(255,255,255,.09),transparent 40%);pointer-events:none}
+
+.hud{position:absolute;top:max(12px,env(safe-area-inset-top));left:12px;right:12px;display:flex;gap:10px;z-index:20}
+.card{flex:1;background:rgba(255,255,255,.88);backdrop-filter:blur(12px);border-radius:18px;padding:10px 12px 14px;box-shadow:0 8px 18px rgba(0,0,0,.12);display:flex;align-items:center;gap:8px;position:relative;border:1px solid rgba(255,255,255,.7)}
+.card span{font-size:21px}
+.card b{font-size:23px;font-weight:800;color:#1f2937;letter-spacing:-.3px}
+.card small{position:absolute;right:10px;bottom:6px;font-size:10.5px;color:#6b7280;font-weight:700;text-transform:uppercase;letter-spacing:.5px}
+.plus{position:absolute;left:46px;top:-4px;color:#16a34a;font-weight:900;font-size:15px;opacity:0;pointer-events:none;text-shadow:0 1px 0 #fff}
+.plus.show{animation:popUp .8s ease forwards}
+@keyframes popUp{0%{opacity:0;transform:translateY(0) scale(.8)}20%{opacity:1;transform:translateY(-6px) scale(1.12)}100%{opacity:0;transform:translateY(-26px) scale(.9)}}
+
+#pod-container{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(320px,84vw);height:120px;display:flex;align-items:center;justify-content:center;z-index:10;pointer-events:none}
+.pod{position:relative;width:100%;height:90px;pointer-events:auto;cursor:pointer;filter:drop-shadow(0 16px 14px rgba(0,0,0,.18));touch-action:manipulation}
+.pod-half{position:absolute;left:0;top:0;width:100%;height:100%;transition:transform .55s cubic-bezier(.2,.85,.25,1);transform-origin:50% 50%;will-change:transform}
+.pod-half.top{clip-path:inset(0 0 49% 0)}
+.pod-half.bottom{clip-path:inset(51% 0 0 0)}
+.pod.open .top{transform:rotate(-14deg) translateY(-8px) translateX(-4px)}
+.pod.open .bottom{transform:rotate(13deg) translateY(9px) translateX(4px)}
+.pod-svg{width:100%;height:100%;display:block}
+
+.grains{position:absolute;left:4%;right:4%;top:50%;height:0;pointer-events:none}
+.grain-wrap{position:absolute;top:0;transform:translate(-50%,-50%) scale(.2);opacity:0;transition:transform .38s cubic-bezier(.2,1.3,.3,1),opacity .25s;pointer-events:auto}
+.pod.open .grain-wrap{opacity:1;transform:translate(-50%,-50%) scale(1)}
+.grain-wrap:active{transform:translate(-50%,-50%) scale(.92)}
+.grain-svg{display:block;filter:drop-shadow(0 3px 4px rgba(0,0,0,.22));width:36px;height:36px}
+
+#bucket-container{position:absolute;right:4vw;bottom:5.5vh;width:122px;height:126px;z-index:12;pointer-events:none}
+.bucket{width:100%;height:100%;filter:drop-shadow(0 16px 16px rgba(0,0,0,.24));transform-origin:50% 86%}
+.bucket.shake{animation:shake .36s cubic-bezier(.3,.7,.4,1)}
+@keyframes shake{0%,100%{transform:rotate(0)}25%{transform:rotate(-4deg) translateX(-2px)}75%{transform:rotate(3.5deg) translateX(2px)}}
+
+.next-btn{position:absolute;left:50%;bottom:28vh;transform:translateX(-50%) translateY(18px);opacity:0;pointer-events:none;background:linear-gradient(180deg,#32d15f,#16a34a);color:#fff;border:none;padding:16px 30px;border-radius:999px;font-weight:800;font-size:18px;letter-spacing:.3px;box-shadow:0 14px 26px rgba(22,163,74,.38),inset 0 1px 0 rgba(255,255,255,.22);transition:all .35s cubic-bezier(.2,.8,.2,1);z-index:15}
+.next-btn.show{opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0)}
+.next-btn:active{transform:translateX(-50%) translateY(2px) scale(.98)}
+
+.overlay{position:fixed;inset:0;background:linear-gradient(180deg,rgba(135,206,235,.7),rgba(224,246,255,.9));backdrop-filter:blur(14px);display:flex;align-items:center;justify-content:center;z-index:100;padding:22px}
+.start-card{width:100%;max-width:360px;background:#fff;border-radius:28px;padding:34px 26px 26px;text-align:center;box-shadow:0 26px 56px rgba(0,0,0,.2);border:1px solid rgba(255,255,255,.7)}
+.start-card .emoji{font-size:60px;filter:drop-shadow(0 6px 10px rgba(0,0,0,.12));margin-bottom:4px}
+.start-card h1{margin:6px 0 10px;font-size:34px;line-height:1.05;font-weight:900;background:linear-gradient(180deg,#2f5c18,#6aa136);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.start-card p{color:#4b5563;font-size:15px;line-height:1.48;margin:0 0 22px}
+.start-card button{width:100%;background:linear-gradient(180deg,#22c55e,#15803d);color:#fff;border:none;padding:16px;border-radius:16px;font-weight:800;font-size:19px;box-shadow:0 12px 22px rgba(22,163,74,.36);cursor:pointer}
+.start-card button:active{transform:scale(.98)}
+.start-card small{display:block;margin-top:12px;color:#9ca3af;font-size:12px}
+
+#end.overlay{background:linear-gradient(180deg,rgba(15,23,32,.6),rgba(8,14,20,.78));backdrop-filter:blur(12px);display:none}
+#end.show{display:flex}
+.confetti{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.confetti i{position:absolute;width:8px;height:14px;top:-20px;opacity:.95;border-radius:2px;animation:fall linear forwards}
+@keyframes fall{to{transform:translateY(112vh) rotate(620deg);opacity:.75}}
+
+.flight{position:fixed;left:0;top:0;width:36px;height:36px;z-index:200;pointer-events:none;will-change:transform;filter:drop-shadow(0 4px 6px rgba(0,0,0,.22))}
+</style>
+</head>
+<body>
+<div id="game">
+  <div class="scene">
+    <div class="clouds">
+      <div class="cloud cloud1"></div>
+      <div class="cloud cloud2"></div>
+      <div class="cloud cloud3"></div>
+    </div>
+    <div class="grass"></div>
+    <div class="table"></div>
+    <div id="pod-container"></div>
+    <button id="nextBtn" class="next-btn">PRÓXIMA VAGEM</button>
+    <div id="bucket-container">
+      <div id="bucket" class="bucket">
+        <svg viewBox="0 0 120 110" width="100%" height="100%">
+          <defs>
+            <linearGradient id="alum" x1="0" x2="1">
+              <stop offset="0%" stop-color="#d0d6db"/><stop offset="22%" stop-color="#f7f9fb"/><stop offset="50%" stop-color="#b1b8bf"/><stop offset="78%" stop-color="#eef1f4"/><stop offset="100%" stop-color="#8f97a0"/>
+            </linearGradient>
+            <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#eef2f6"/><stop offset="100%" stop-color="#9aa3ac"/>
+            </linearGradient>
+          </defs>
+          <ellipse cx="60" cy="103" rx="40" ry="8.5" fill="#000" opacity=".22"/>
+          <path d="M14.5 22h91c2.2 0 3.4 1.7 3.1 3.6L96 91c-.6 4.4-4 7.6-8.4 7.6H32.4c-4.4 0-7.8-3.2-8.4-7.6L11.4 25.6c-.3-1.9.9-3.6 3.1-3.6z" fill="url(#alum)" stroke="#778089" stroke-width="1.4"/>
+          <ellipse cx="60" cy="22" rx="46" ry="10" fill="url(#rim)" stroke="#778089" stroke-width="1.4"/>
+          <ellipse cx="60" cy="22" rx="38.5" ry="7" fill="#0f1720" opacity=".24"/>
+          <path d="M21 25C21-6 99-6 99 25" fill="none" stroke="#cfd6dd" stroke-width="6.5" stroke-linecap="round"/>
+          <path d="M21 25C21-6 99-6 99 25" fill="none" stroke="#7b848d" stroke-width="1.3" stroke-linecap="round"/>
+          <circle cx="21.5" cy="26.5" r="3.4" fill="#a6aeb7" stroke="#5d646c" stroke-width="1"/>
+          <circle cx="98.5" cy="26.5" r="3.4" fill="#a6aeb7" stroke="#5d646c" stroke-width="1"/>
+          <path d="M30 31h60c1 8-1 46-3 56-1 4-2.5 6-6.5 6H39.5c-4 0-5.5-2-6.5-6-2-10-4-48-3-56z" fill="#fff" opacity=".16"/>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="hud">
+    <div class="card">
+      <span>⏱</span><b id="time">30</b><small>Tempo</small>
+      <div class="plus" id="plus1">+1s</div>
+    </div>
+    <div class="card"><span>🌱</span><b id="score">0</b><small>Grãos</small></div>
+    <div class="card"><span>📦</span><b id="pods">0</b><small>Vagem</small></div>
+  </div>
+</div>
+
+<div id="start" class="overlay">
+  <div class="start-card">
+    <div class="emoji">🫛</div>
+    <h1>Descaroçar Guandu</h1>
+    <p>Toque na vagem para abrir, depois toque nos grãos para jogar no balde. Cada grão = <b>+1 ponto</b> e <b>+1 segundo</b>!</p>
+    <button id="playBtn">JOGAR</button>
+    <small>Toque rápido • Feito para celular</small>
+  </div>
+</div>
+
+<div id="end" class="overlay">
+  <div class="confetti" id="confetti"></div>
+  <div class="start-card">
+    <div class="emoji">🎉</div>
+    <h1>Tempo!</h1>
+    <p>Você descaroçou <b id="finalScore">0</b> grãos em <b id="finalPods">0</b> vagens.</p>
+    <button id="replayBtn">JOGAR NOVAMENTE</button>
+  </div>
+</div>
+
+<script>
+const startOverlay=document.getElementById('start')
+const endOverlay=document.getElementById('end')
+const playBtn=document.getElementById('playBtn')
+const replayBtn=document.getElementById('replayBtn')
+const timeEl=document.getElementById('time')
+const scoreEl=document.getElementById('score')
+const podsEl=document.getElementById('pods')
+const podContainer=document.getElementById('pod-container')
+const bucket=document.getElementById('bucket')
+const nextBtn=document.getElementById('nextBtn')
+const plusEl=document.getElementById('plus1')
+const finalScore=document.getElementById('finalScore')
+const finalPods=document.getElementById('finalPods')
+
+let timeLeft,score,pods,timer,gameActive,podOpen,grainsLeft,audioCtx
+
+const grainColors=[['#f6ead0','#D2B48C'],['#e8d0aa','#C19A6B'],['#e2c5a4','#A67B5B'],['#f0dfc0','#b8956a'],['#dcc49e','#9c7a50']]
+
+const podSVG=`<svg class="pod-svg" viewBox="0 0 320 90" width="100%" height="100%">
+  <ellipse cx="160" cy="78" rx="122" ry="9.5" fill="#000" opacity=".14"/>
+  <path d="M20 44c3-9 14-18 28-22 9-2.7 19-4.5 31-5.5 13-1.1 27-.5 41 1 15 1.6 30 4.2 46 6.5 16 2.3 31 3.4 49 2.5 16-.8 32-4 47-3.5 8 .3 13 2.5 16 6 2 2.4 2.5 5 .8 8-1.7 3-5.2 5.4-10 7-9 3-20 4-32 4.5-18 .7-33-.8-49-2.5-16-1.7-32-4-48-6-15-1.9-30-3.2-44-2.5-14 .7-27 3-38 6-11 3-18 7-21 11-3-4-10-8-17-10z" fill="#7A9A3E" stroke="#3e4f20" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M19 45c4-5 12-11 22-15 10-4 22-6 35-7 26-2 52 2 78 6 26 4 52 6 78 4 13-1 24-3 34-3 5 0 9 1 11 3" fill="none" stroke="#a3c16a" stroke-opacity=".35" stroke-width="5" stroke-linecap="round"/>
+  <path d="M22 44c14 6 30 6 46 4 16-2 32-5 48-5.5 16-.5 32 1.5 48 4 16 2.5 32 5 48 6 16 1 32 0 46-4" fill="none" stroke="#d4e4b0" stroke-opacity=".58" stroke-width="2.3" stroke-linecap="round"/>
+  <path d="M74 20.5c-1.5 5-2.6 13.2-3.1 22.2M122 21c-.4 6-.1 14-.6 21.6M172 27c.4 5 .4 12-.1 19.2M222 29.5c1 4.2 1.6 11.2 1.1 18.2" stroke="#4e6128" stroke-width="1.7" stroke-linecap="round" opacity=".75"/>
+  <g opacity=".52">
+    <ellipse cx="57" cy="28.5" rx="13.5" ry="6.8" fill="#A0522D"/>
+    <ellipse cx="134" cy="62.5" rx="12.5" ry="5.2" fill="#A0522D"/>
+    <ellipse cx="193" cy="32" rx="10.5" ry="5" fill="#8B4513"/>
+    <ellipse cx="251" cy="57" rx="14.5" ry="6.3" fill="#A0522D"/>
+    <ellipse cx="281" cy="38" rx="9" ry="4.2" fill="#8B3a1a" opacity=".7"/>
+  </g>
+  <path d="M20 44c6.5 3.8 13.2 7.2 20.5 9.2 11-5 24-8.2 38-9.7 14-1.5 29-.8 44 .7 15 1.5 30 3.7 45 5.6 15 1.9 30 3.4 46 3.7 16 .3 30-.8 42-4 6-1.6 10-3.8 12-6.2" fill="#000" opacity=".08"/>
+  <g fill="#556b2f" opacity=".16">
+    <circle cx="38" cy="34" r=".7"/><circle cx="52" cy="29" r=".6"/><circle cx="68" cy="33" r=".55"/><circle cx="84" cy="27" r=".65"/><circle cx="101" cy="31" r=".6"/><circle cx="118" cy="26" r=".55"/><circle cx="136" cy="30" r=".7"/><circle cx="152" cy="35" r=".6"/><circle cx="168" cy="31" r=".55"/><circle cx="185" cy="36" r=".65"/><circle cx="202" cy="30" r=".6"/><circle cx="219" cy="34" r=".55"/><circle cx="236" cy="29" r=".7"/><circle cx="253" cy="33" r=".6"/><circle cx="270" cy="38" r=".55"/><circle cx="45" cy="50" r=".6"/><circle cx="62" cy="55" r=".55"/><circle cx="95" cy="52" r=".65"/><circle cx="128" cy="58" r=".6"/><circle cx="161" cy="54" r=".55"/><circle cx="195" cy="57" r=".7"/><circle cx="227" cy="53" r=".6"/><circle cx="258" cy="49" r=".55"/>
+  </g>
+</svg>`
+
+function initAudio(){if(!audioCtx)audioCtx=new (window.AudioContext||window.webkitAudioContext)()}
+function ploc(){
+  initAudio()
+  const o=audioCtx.createOscillator(),g=audioCtx.createGain()
+  o.type='sine'
+  o.frequency.setValueAtTime(720,audioCtx.currentTime)
+  o.frequency.exponentialRampToValueAtTime(210,audioCtx.currentTime+0.09)
+  g.gain.setValueAtTime(0.26,audioCtx.currentTime)
+  g.gain.exponentialRampToValueAtTime(0.001,audioCtx.currentTime+0.11)
+  o.connect(g).connect(audioCtx.destination)
+  o.start();o.stop(audioCtx.currentTime+0.12)
+}
+
+playBtn.addEventListener('click',startGame)
+replayBtn.addEventListener('click',startGame)
+nextBtn.addEventListener('click',()=>{nextBtn.classList.remove('show');spawnPod()})
+
+function startGame(){
+  startOverlay.style.display='none'
+  endOverlay.classList.remove('show')
+  timeLeft=30;score=0;pods=0;gameActive=true
+  updateHUD();spawnPod()
+  clearInterval(timer)
+  timer=setInterval(()=>{
+    if(!gameActive)return
+    timeLeft--;timeEl.textContent=timeLeft
+    if(timeLeft<=0)endGame()
+  },1000)
+  initAudio()
+}
+
+function endGame(){
+  gameActive=false;clearInterval(timer)
+  podContainer.innerHTML='';nextBtn.classList.remove('show')
+  finalScore.textContent=score;finalPods.textContent=pods
+  endOverlay.classList.add('show');launchConfetti()
+}
+
+function updateHUD(){timeEl.textContent=timeLeft;scoreEl.textContent=score;podsEl.textContent=pods}
+
+function spawnPod(){
+  if(!gameActive)return
+  pods++;podsEl.textContent=pods;podOpen=false;grainsLeft=5;podContainer.innerHTML=''
+  const pod=document.createElement('div');pod.className='pod'
+  pod.innerHTML=`<div class="pod-half top">${podSVG}</div><div class="pod-half bottom">${podSVG}</div>
+  <div class="grains">${[0,1,2,3,4].map(i=>`<div class="grain-wrap" data-i="${i}" style="left:${16+i*17}%"><svg class="grain-svg" viewBox="0 0 34 34" width="36" height="36"><defs><radialGradient id="g${pods}_${i}" cx=".32" cy=".27"><stop offset="0%" stop-color="${grainColors[i][0]}"/><stop offset="100%" stop-color="${grainColors[i][1]}"/></radialGradient></defs><circle cx="17" cy="17" r="14.6" fill="url(#g${pods}_${i})" stroke="#5e4a32" stroke-opacity=".48" stroke-width="1"/><circle cx="12" cy="11.5" r="3.4" fill="#fff" opacity=".33"/><circle cx="22" cy="21" r="1.05" fill="#4a3522" opacity=".24"/><circle cx="24.6" cy="15.8" r=".8" fill="#4a3522" opacity=".2"/><circle cx="16.2" cy="23.6" r=".7" fill="#4a3522" opacity=".21"/><circle cx="19.3" cy="13.4" r=".6" fill="#4a3522" opacity=".18"/></svg></div>`).join('')}</div>`
+  podContainer.appendChild(pod)
+  const open=()=>{if(podOpen)return;podOpen=true;pod.classList.add('open')}
+  pod.addEventListener('pointerdown',open,{once:true})
+  pod.querySelectorAll('.grain-wrap').forEach(g=>{
+    g.addEventListener('pointerdown',e=>{
+      e.stopPropagation();if(!podOpen||g.dataset.done)return
+      g.dataset.done='1';flyGrain(g)
+    })
+  })
+}
+
+function flyGrain(el){
+  const r=el.getBoundingClientRect(),br=bucket.getBoundingClientRect()
+  const sx=r.left+r.width/2,sy=r.top+r.height/2,ex=br.left+br.width*.52,ey=br.top+br.height*.33
+  const fly=document.createElement('div');fly.className='flight';fly.style.transform=`translate(${sx-18}px,${sy-18}px)`;fly.innerHTML=el.innerHTML;document.body.appendChild(fly)
+  el.style.visibility='hidden'
+  const dur=560,st=performance.now(),cx=(sx+ex)/2,cy=Math.min(sy,ey)-150-Math.random()*35
+  function anim(t){
+    const p=Math.min(1,(t-st)/dur),e=1-Math.pow(1-p,2.3)
+    const x=(1-e)*(1-e)*sx+2*(1-e)*e*cx+e*e*ex
+    const y=(1-e)*(1-e)*sy+2*(1-e)*e*cy+e*e*ey
+    const s=1-e*0.16
+    fly.style.transform=`translate(${x-18}px,${y-18}px) scale(${s}) rotate(${e*24}deg)`
+    if(p<1)requestAnimationFrame(anim);else{fly.remove();ploc();bucket.classList.remove('shake');void bucket.offsetWidth;bucket.classList.add('shake');score++;grainsLeft--;timeLeft+=1;updateHUD();showPlus();if(grainsLeft===0&&gameActive)setTimeout(()=>nextBtn.classList.add('show'),320)}
+  }
+  requestAnimationFrame(anim)
+}
+
+function showPlus(){plusEl.classList.remove('show');void plusEl.offsetWidth;plusEl.classList.add('show')}
+
+function launchConfetti(){
+  const c=document.getElementById('confetti');c.innerHTML=''
+  const cols=['#22c55e','#f59e0b','#3b82f6','#ef4444','#a855f7','#14b8a6']
+  for(let i=0;i<90;i++){const e=document.createElement('i');e.style.left=Math.random()*100+'%';e.style.background=cols[i%cols.length];e.style.animationDuration=3+Math.random()*2.2+'s';e.style.animationDelay=Math.random()*0.9+'s';e.style.width=6+Math.random()*6+'px';e.style.height=10+Math.random()*8+'px';c.appendChild(e)}
+}
+</script>
+<script>(function(){document.addEventListener("click",function(e){var a=e.target.closest("[data-product-id]");if(!a)return;e.preventDefault();var pid=a.getAttribute("data-product-id");if(pid)parent.postMessage({type:"ecto-artifact-link-click",productId:pid},"*")})})();</script>
+</body>
+</html>
